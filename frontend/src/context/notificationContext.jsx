@@ -4,9 +4,11 @@ import axios from 'axios';
 import { toast } from 'react-toastify';
 import { AuthContext } from './authContext';
 
+import { USER_API_URL, API_BASE_URL } from '../api/config';
+
 const NotificationContext = createContext({ notifications: [], unreadCount: 0, ready: false, markAllRead: async () => {} });
-const api = 'https://swiptory-2.onrender.com/api/v1/user';
-const socketUrl = import.meta.env.VITE_SOCKET_URL || 'https://swiptory-2.onrender.com';
+const api = USER_API_URL;
+const socketUrl = API_BASE_URL;
 
 export function NotificationProvider({ children }) {
   const { isLoggedIns } = useContext(AuthContext);

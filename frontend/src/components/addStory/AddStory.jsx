@@ -1,29 +1,35 @@
-import { useContext, useState } from 'react';
+import React, { useContext, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { FiX, FiUpload, FiFileText, FiZap } from 'react-icons/fi';
 import { createPost, updatePostById } from '../../api/post';
 import { showToast } from '../../utils/showToast';
 import { AuthContext } from '../../context/authContext';
-import { useNavigate } from 'react-router-dom';
 
 const categories = ['Fruits', 'Sports', 'World', 'India', 'Education', 'Technology', 'Travel', 'Food', 'Lifestyle', 'Art'];
 
-export default function AddStoryPage({ myStoryEdit, myStoryHomeEdits, postId, initialTags = [] }) {
+export default function AddStoryPage({ myStoryEdit, myStoryHomeEdits, postId, initialTags = [], onClose }) {
   const navigate = useNavigate();
   const { upDateNewStory } = useContext(AuthContext);
   const editing = Array.isArray(myStoryEdit) || Array.isArray(myStoryHomeEdits);
   const existing = Array.isArray(myStoryEdit) ? myStoryEdit : myStoryHomeEdits;
   const first = existing?.[0] || {};
+
   const [postType, setPostType] = useState('article');
   const [title, setTitle] = useState(first.heading || '');
   const [body, setBody] = useState(existing?.map((slide) => slide.description).filter(Boolean).join('\n\n') || '');
   const [image, setImage] = useState(first.image || '');
   const [category, setCategory] = useState(first.chooseCategory || '');
   const [tags, setTags] = useState(initialTags.join(', '));
-  const [isDraft, setIsDraft] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  const handleClose = () => {
+    if (onClose) onClose();
+    else navigate(-1);
+  };
 
   const uploadImage = (file) => {
     if (!file) return;
-    if (file.size > 1_000_000) return showToast('Choose an image under 1 MB', { type: 'error' });
+    if (file.size > 1_000_000) return showToast('Please choose an image under 1 MB', { type: 'error' });
     const reader = new FileReader();
     reader.onload = () => setImage(String(reader.result));
     reader.readAsDataURL(file);
@@ -31,50 +37,247 @@ export default function AddStoryPage({ myStoryEdit, myStoryHomeEdits, postId, in
 
   const save = async (draft) => {
     if (!title.trim() || !body.trim() || !category || (postType === 'article' && !image.trim())) {
-      showToast('Add a title, text, category, and an article cover image', { type: 'error' });
+      showToast('Add a title, content, category, and an article cover image', { type: 'error' });
       return;
     }
+
     setLoading(true);
-    const slide = { heading: title.trim(), description: body.trim(), image: image.trim(), chooseCategory: category };
-    const metadata = { postType, title: slide.heading, body: slide.description, coverImage: slide.image, tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean), isDraft: draft };
+    const slide = {
+      heading: title.trim(),
+      description: body.trim(),
+      image: image.trim(),
+      chooseCategory: category
+    };
+    const metadata = {
+      postType,
+      title: slide.heading,
+      body: slide.description,
+      coverImage: slide.image,
+      tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+      isDraft: draft
+    };
+
     try {
-      if (editing) await updatePostById(postId, [slide], metadata);
-      else await createPost([slide], metadata);
-      setIsDraft(draft);
+      if (editing) {
+        await updatePostById(postId, [slide], metadata);
+      } else {
+        await createPost([slide], metadata);
+      }
       upDateNewStory?.();
-      showToast(draft ? 'Draft saved' : `${postType === 'status' ? 'Status' : 'Post'} published`, { type: 'success' });
-      if (!draft) navigate(-1);
+      showToast(draft ? 'Draft saved successfully' : `${postType === 'status' ? 'Status' : 'Story'} published!`, { type: 'success' });
+      handleClose();
     } catch (error) {
-      showToast(error?.response?.data?.message || 'Could not save your content', { type: 'error' });
-    } finally { setLoading(false); }
+      showToast(error?.response?.data?.message || 'Could not save your story', { type: 'error' });
+    } finally {
+      setLoading(false);
+    }
   };
 
-  return <main className="min-h-screen bg-gradient-to-br from-slate-50 via-violet-50 to-pink-50 px-4 py-8 sm:px-6">
-    <section className="mx-auto max-w-3xl overflow-hidden rounded-3xl bg-white shadow-xl shadow-violet-100/70">
-      <header className="bg-gradient-to-r from-violet-700 to-fuchsia-600 px-6 py-7 text-white sm:px-9">
-        <button onClick={() => navigate(-1)} className="float-right rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Close</button>
-        <p className="text-xs font-bold uppercase tracking-[.2em] text-violet-100">Create something</p>
-        <h1 className="mt-2 text-3xl font-black">{editing ? 'Edit your content' : 'Share with your community'}</h1>
-        <p className="mt-2 text-sm text-violet-100">A quick status or a thoughtful, category based article.</p>
-      </header>
-      <div className="grid grid-cols-2 gap-3 p-5 sm:px-9 sm:pt-7">
-        {[['status', '✨', 'Status', 'A quick update in your story tray'], ['article', '📝', 'Full post', 'A longer read in the category feed']].map(([value, icon, label, caption]) =>
-          <button key={value} type="button" onClick={() => setPostType(value)} className={`rounded-2xl border p-4 text-left transition ${postType === value ? 'border-violet-500 bg-violet-50 ring-2 ring-violet-100' : 'border-slate-200 hover:border-violet-300'}`}>
-            <span className="text-2xl">{icon}</span><span className="mt-2 block font-bold text-slate-900">{label}</span><span className="mt-1 block text-xs text-slate-500">{caption}</span>
-          </button>)}
-      </div>
-      <form className="space-y-5 px-5 pb-7 sm:px-9" onSubmit={(event) => { event.preventDefault(); save(false); }}>
-        <label className="block"><span className="mb-2 block text-sm font-semibold text-slate-700">{postType === 'status' ? 'Status headline' : 'Post title'}</span><input maxLength={180} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give it a clear, memorable title" className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" /></label>
-        <label className="block"><span className="mb-2 block text-sm font-semibold text-slate-700">{postType === 'status' ? 'Your update' : 'Article'}</span><textarea maxLength={postType === 'status' ? 1000 : 30000} rows={postType === 'status' ? 5 : 10} value={body} onChange={(event) => setBody(event.target.value)} placeholder={postType === 'status' ? 'What would you like to share today?' : 'Share useful information, a story, or your perspective…'} className="w-full resize-y rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" /><span className="mt-1 block text-right text-xs text-slate-400">{body.length}/{postType === 'status' ? 1000 : 30000}</span></label>
-        <div className="grid gap-5 sm:grid-cols-2">
-          <label className="block"><span className="mb-2 block text-sm font-semibold text-slate-700">Category</span><select value={category} onChange={(event) => setCategory(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 outline-none focus:border-violet-500"><option value="">Choose a category</option>{categories.map((item) => <option key={item}>{item}</option>)}</select></label>
-          <label className="block"><span className="mb-2 block text-sm font-semibold text-slate-700">Tags <span className="font-normal text-slate-400">(comma separated)</span></span><input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="ideas, travel" className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-violet-500" /></label>
+  return (
+    <div className="max-w-3xl mx-auto animate-fadeIn py-6">
+      <div className="overflow-hidden rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xl transition-colors">
+        {/* Header */}
+        <header className="bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-500 p-6 sm:p-8 text-white relative">
+          <button
+            onClick={handleClose}
+            className="absolute top-6 right-6 p-2 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors"
+          >
+            <FiX className="w-5 h-5" />
+          </button>
+          <span className="text-[11px] font-black uppercase tracking-widest text-violet-100">
+            {editing ? 'Edit Mode' : 'Create Mode'}
+          </span>
+          <h1 className="text-2xl sm:text-3xl font-black mt-1">
+            {editing ? 'Edit Your Content' : 'Share a New Story'}
+          </h1>
+          <p className="text-xs sm:text-sm text-violet-100 mt-1">
+            Publish an interactive 24h status or a thoughtful long-form category article.
+          </p>
+        </header>
+
+        {/* Content Type Picker */}
+        <div className="grid grid-cols-2 gap-3 p-6 sm:px-8 border-b border-slate-100 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setPostType('status')}
+            className={`p-4 rounded-2xl border text-left transition-all ${
+              postType === 'status'
+                ? 'border-violet-500 bg-violet-50/70 dark:bg-violet-950/30 ring-2 ring-violet-500/30'
+                : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <FiZap className="w-5 h-5 text-pink-500" />
+              <span className="font-bold text-sm text-slate-900 dark:text-white">Quick Status</span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Appears in the story carousel tray for 24 hours.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPostType('article')}
+            className={`p-4 rounded-2xl border text-left transition-all ${
+              postType === 'article'
+                ? 'border-violet-500 bg-violet-50/70 dark:bg-violet-950/30 ring-2 ring-violet-500/30'
+                : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <FiFileText className="w-5 h-5 text-violet-600 dark:text-violet-400" />
+              <span className="font-bold text-sm text-slate-900 dark:text-white">Story / Article</span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Permanent visual story displayed across the feed.
+            </p>
+          </button>
         </div>
-        <label className="block"><span className="mb-2 block text-sm font-semibold text-slate-700">{postType === 'status' ? 'Image (optional)' : 'Cover image'}</span><input value={image.startsWith('data:') ? '' : image} onChange={(event) => setImage(event.target.value)} placeholder="Paste an image URL" className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-violet-500" /><input type="file" accept="image/*" onChange={(event) => uploadImage(event.target.files?.[0])} className="mt-3 block w-full text-sm text-slate-500 file:mr-4 file:rounded-full file:border-0 file:bg-violet-50 file:px-4 file:py-2 file:font-semibold file:text-violet-700" /></label>
-        {image && <img src={image} alt="Content preview" className="max-h-72 w-full rounded-2xl bg-slate-100 object-cover" />}
-        {postType === 'status' && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">Statuses appear in the story tray for 24 hours. You can publish one slide at a time.</p>}
-        <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:justify-end"><button type="button" disabled={loading} onClick={() => save(true)} className="rounded-xl border border-violet-200 px-5 py-3 font-semibold text-violet-700 hover:bg-violet-50 disabled:opacity-50">Save draft</button><button disabled={loading} className="rounded-xl bg-gradient-to-r from-violet-700 to-fuchsia-600 px-7 py-3 font-bold text-white shadow-lg shadow-violet-200 hover:brightness-105 disabled:opacity-60">{loading ? 'Saving…' : postType === 'status' ? 'Publish status' : 'Publish post'}</button></div>
-      </form>
-    </section>
-  </main>;
+
+        {/* Form */}
+        <form
+          className="p-6 sm:p-8 space-y-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save(false);
+          }}
+        >
+          {/* Title */}
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+              {postType === 'status' ? 'Status Headline' : 'Story Title'}
+            </label>
+            <input
+              type="text"
+              maxLength={180}
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Give it a catchy, memorable headline"
+              className="w-full px-4 py-3 rounded-2xl text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500 transition-all"
+            />
+          </div>
+
+          {/* Body */}
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+              {postType === 'status' ? 'Status Details' : 'Content / Story Body'}
+            </label>
+            <textarea
+              rows={postType === 'status' ? 4 : 8}
+              maxLength={postType === 'status' ? 1000 : 30000}
+              required
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder={
+                postType === 'status'
+                  ? 'What is happening right now?'
+                  : 'Write your story, thoughts, or insightful perspectives...'
+              }
+              className="w-full px-4 py-3 rounded-2xl text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500 transition-all resize-y"
+            />
+            <span className="block text-right text-[11px] text-slate-400 mt-1">
+              {body.length} / {postType === 'status' ? 1000 : 30000}
+            </span>
+          </div>
+
+          {/* Category & Tags */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                Category
+              </label>
+              <select
+                required
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full px-4 py-3 rounded-2xl text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
+              >
+                <option value="">Select a Category</option>
+                {categories.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                Tags <span className="font-normal text-slate-400">(comma-separated)</span>
+              </label>
+              <input
+                type="text"
+                placeholder="tech, travel, nature"
+                value={tags}
+                onChange={(e) => setTags(e.target.value)}
+                className="w-full px-4 py-3 rounded-2xl text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500"
+              />
+            </div>
+          </div>
+
+          {/* Media Image */}
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+              {postType === 'status' ? 'Image (Optional)' : 'Cover Image URL'}
+            </label>
+            <div className="space-y-3">
+              <input
+                type="url"
+                value={image.startsWith('data:') ? '' : image}
+                onChange={(e) => setImage(e.target.value)}
+                placeholder="https://example.com/cover-image.jpg"
+                className="w-full px-4 py-3 rounded-2xl text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500"
+              />
+
+              <div className="flex items-center gap-3">
+                <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-950/40 hover:bg-violet-100 dark:hover:bg-violet-950/60 transition-colors">
+                  <FiUpload className="w-3.5 h-3.5" />
+                  Upload from Device (&lt; 1MB)
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => uploadImage(e.target.files?.[0])}
+                    className="hidden"
+                  />
+                </label>
+                {image && (
+                  <button
+                    type="button"
+                    onClick={() => setImage('')}
+                    className="text-xs text-rose-500 hover:underline"
+                  >
+                    Remove image
+                  </button>
+                )}
+              </div>
+
+              {image && (
+                <div className="relative rounded-2xl overflow-hidden max-h-64 border border-slate-200 dark:border-slate-700">
+                  <img src={image} alt="Preview" className="w-full h-full object-cover" />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => save(true)}
+              className="px-5 py-2.5 rounded-2xl text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors"
+            >
+              Save as Draft
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-7 py-2.5 rounded-2xl text-xs font-bold text-white bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-500 hover:opacity-95 shadow-md shadow-violet-500/20 disabled:opacity-50 transition-transform active:scale-95"
+            >
+              {loading ? 'Publishing...' : postType === 'status' ? 'Publish Status' : 'Publish Story'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
 }

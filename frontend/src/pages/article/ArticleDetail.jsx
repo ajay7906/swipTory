@@ -1,84 +1,369 @@
-import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { addComment, bookMarkPost, getArticleById, getComments, likePost, trackShare, unlikePost, unbookMarkPost } from '../../api/post';
+import React, { useEffect, useState } from 'react';
+import { Link, useParams, useNavigate } from 'react-router-dom';
+import { 
+  FiArrowLeft, 
+  FiHeart, 
+  FiBookmark, 
+  FiShare2, 
+  FiMessageSquare, 
+  FiEye, 
+  FiCalendar, 
+  FiSend 
+} from 'react-icons/fi';
+import { FaHeart } from 'react-icons/fa';
+import { 
+  addComment, 
+  bookMarkPost, 
+  getArticleById, 
+  getComments, 
+  likePost, 
+  trackShare, 
+  unlikePost, 
+  unbookMarkPost 
+} from '../../api/post';
+import { showToast } from '../../utils/showToast';
 
 export default function ArticleDetail() {
   const { postId } = useParams();
+  const navigate = useNavigate();
   const [article, setArticle] = useState(null);
   const [comments, setComments] = useState([]);
   const [commentText, setCommentText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [errorNotice, setErrorNotice] = useState('');
+
   const token = localStorage.getItem('token');
-  const userId = (() => { try { const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'); return JSON.parse(atob(payload)).userId; } catch { return null; } })();
+  const userId = (() => {
+    try {
+      const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      return JSON.parse(atob(payload)).userId;
+    } catch {
+      return null;
+    }
+  })();
+
   const liked = Boolean(article?.likes?.some((id) => String(id) === String(userId)));
   const saved = Boolean(article?.bookmarkedBy?.some((id) => String(id) === String(userId)));
 
   useEffect(() => {
     let active = true;
-    Promise.all([getArticleById(postId), getComments(postId)]).then(([data, commentData]) => {
-      if (!active) return;
-      setArticle(data);
-      setComments(commentData?.data || []);
-    }).catch(() => { if (active) setNotice('This post could not be loaded. It may have been removed.'); });
+    setLoading(true);
+    Promise.all([getArticleById(postId), getComments(postId)])
+      .then(([data, commentData]) => {
+        if (!active) return;
+        setArticle(data);
+        setComments(commentData?.data || []);
+      })
+      .catch(() => {
+        if (active) setErrorNotice('This post could not be loaded. It may have been removed or made private.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
     return () => { active = false; };
   }, [postId]);
 
   const toggleLike = async () => {
-    if (!token) return setNotice('Sign in to like this post.');
-    try { const result = liked ? await unlikePost(postId) : await likePost(postId); if (result?.data) setArticle((item) => ({ ...item, likes: result.data.likes })); }
-    catch { setNotice('Could not update your like. Please try again.'); }
-  };
-  const toggleSave = async () => {
-    if (!token) return setNotice('Sign in to save this post.');
+    if (!token) return showToast('Please sign in to like this story', { type: 'info' });
     try {
-      if (saved) await unbookMarkPost(postId); else await bookMarkPost(postId);
-      setArticle((item) => ({ ...item, bookmarkedBy: saved ? item.bookmarkedBy.filter((id) => String(id) !== String(userId)) : [...item.bookmarkedBy, userId] }));
-    } catch { setNotice('Could not update your saved posts. Please try again.'); }
+      const result = liked ? await unlikePost(postId) : await likePost(postId);
+      if (result?.data) {
+        setArticle((item) => ({ ...item, likes: result.data.likes }));
+      }
+    } catch {
+      showToast('Could not update like', { type: 'error' });
+    }
   };
+
+  const toggleSave = async () => {
+    if (!token) return showToast('Please sign in to save this story', { type: 'info' });
+    try {
+      if (saved) {
+        await unbookMarkPost(postId);
+        setArticle((item) => ({
+          ...item,
+          bookmarkedBy: item.bookmarkedBy.filter((id) => String(id) !== String(userId))
+        }));
+        showToast('Removed from bookmarks', { type: 'info' });
+      } else {
+        await bookMarkPost(postId);
+        setArticle((item) => ({
+          ...item,
+          bookmarkedBy: [...(item.bookmarkedBy || []), userId]
+        }));
+        showToast('Saved to bookmarks', { type: 'success' });
+      }
+    } catch {
+      showToast('Could not update saved status', { type: 'error' });
+    }
+  };
+
   const share = async () => {
     const url = window.location.href;
     try {
-      if (navigator.share) await navigator.share({ title: article.title || article.stories?.[0]?.heading, url });
-      else { await navigator.clipboard.writeText(url); setNotice('Link copied to clipboard.'); }
+      if (navigator.share) {
+        await navigator.share({ title: article?.title || article?.stories?.[0]?.heading, url });
+      } else {
+        await navigator.clipboard.writeText(url);
+        showToast('Link copied to clipboard!', { type: 'success' });
+      }
       await trackShare(postId);
-    } catch (error) { if (error?.name !== 'AbortError') setNotice('Could not share this post.'); }
-  };
-  const submitComment = async (event) => {
-    event.preventDefault();
-    if (!token) return setNotice('Sign in to join the discussion.');
-    if (!commentText.trim()) return;
-    setBusy(true);
-    try { const result = await addComment(postId, commentText.trim()); setComments((items) => [...items, result.comment]); setCommentText(''); }
-    catch { setNotice('Could not add your comment. Please try again.'); }
-    finally { setBusy(false); }
+    } catch (error) {
+      if (error?.name !== 'AbortError') showToast('Could not share this post', { type: 'error' });
+    }
   };
 
-  if (!article) return <main className="min-h-[70vh] bg-gradient-to-b from-violet-50 to-slate-50 px-4 py-16 sm:py-24"><section className="mx-auto max-w-xl rounded-3xl bg-white p-8 text-center shadow-lg shadow-violet-100"><div className="mx-auto mb-5 h-12 w-12 animate-pulse rounded-2xl bg-violet-100"/><h1 className="text-xl font-black text-slate-900">{notice ? 'Post unavailable' : 'Opening your article'}</h1><p className="mt-2 text-sm leading-6 text-slate-500">{notice || 'Loading the story and its discussion…'}</p><Link to="/" className="mt-6 inline-flex rounded-full bg-violet-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-violet-800">Back to explore</Link></section></main>;
-  const title = article.title || article.stories?.[0]?.heading || 'Untitled post';
+  const submitComment = async (e) => {
+    e.preventDefault();
+    if (!token) return showToast('Please sign in to comment', { type: 'info' });
+    if (!commentText.trim()) return;
+
+    setBusy(true);
+    try {
+      const result = await addComment(postId, commentText.trim());
+      setComments((items) => [...items, result.comment]);
+      setCommentText('');
+      showToast('Comment posted!', { type: 'success' });
+    } catch {
+      showToast('Could not post your comment', { type: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="max-w-4xl mx-auto py-12 animate-pulse space-y-6">
+        <div className="w-28 h-6 rounded-full bg-slate-200 dark:bg-slate-800" />
+        <div className="w-3/4 h-10 rounded-2xl bg-slate-200 dark:bg-slate-800" />
+        <div className="w-full h-80 rounded-3xl bg-slate-200 dark:bg-slate-800" />
+        <div className="space-y-3 pt-4">
+          <div className="w-full h-4 rounded bg-slate-200 dark:bg-slate-800" />
+          <div className="w-5/6 h-4 rounded bg-slate-200 dark:bg-slate-800" />
+          <div className="w-2/3 h-4 rounded bg-slate-200 dark:bg-slate-800" />
+        </div>
+      </div>
+    );
+  }
+
+  if (errorNotice || !article) {
+    return (
+      <div className="max-w-xl mx-auto py-16 text-center space-y-4">
+        <div className="p-4 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white">Post Unavailable</h2>
+          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+            {errorNotice || 'The article you are looking for does not exist or has been deleted.'}
+          </p>
+          <Link
+            to="/"
+            className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 rounded-full font-bold text-xs text-white bg-violet-600 hover:bg-violet-700 shadow-md transition-colors"
+          >
+            <FiArrowLeft className="w-4 h-4" />
+            Back to Explore
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const title = article.title || article.stories?.[0]?.heading || 'Untitled Post';
   const body = article.body || article.stories?.map((slide) => slide.description).filter(Boolean).join('\n\n') || '';
   const cover = article.coverImage || article.stories?.[0]?.image;
-  return <main className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#ede9fe_0,_#f8fafc_38rem,_#f8fafc_100%)] px-0 pb-24 pt-4 sm:px-5 sm:pb-16 sm:pt-10">
-    <div className="mx-auto max-w-5xl">
-      <div className="mb-4 px-4 sm:px-0"><Link to="/" className="inline-flex items-center gap-2 rounded-full border border-white/80 bg-white/80 px-4 py-2 text-sm font-bold text-violet-800 shadow-sm backdrop-blur transition hover:-translate-x-0.5 hover:bg-white">← <span>Back to feed</span></Link></div>
-      <article className="overflow-hidden bg-white shadow-xl shadow-slate-900/5 sm:rounded-[2rem] sm:ring-1 sm:ring-slate-200/70">
-      <header className="px-5 pb-7 pt-8 sm:px-12 sm:pb-10 sm:pt-12">
-        <p className="inline-flex rounded-full bg-violet-50 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-[.14em] text-violet-700">{article.chooseCategory || article.stories?.[0]?.chooseCategory || 'Article'}</p>
-        <h1 className="mt-5 max-w-4xl text-[2rem] font-black leading-[1.1] tracking-tight text-slate-950 [overflow-wrap:anywhere] sm:text-5xl sm:leading-[1.08]">{title}</h1>
-        <div className="mt-7 flex flex-wrap items-center gap-x-3 gap-y-4 text-sm text-slate-500">
-          <Link to={article.author?._id ? `/creator/${article.author._id}` : '#'} className="group flex items-center gap-2.5 font-bold text-slate-800"><img className="h-11 w-11 rounded-full object-cover ring-2 ring-violet-100" src={article.author?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(article.author?.username || 'Creator')}`} alt="" /><span className="group-hover:text-violet-700">@{article.author?.username || 'Creator'}</span></Link>
-          <span className="hidden text-slate-300 sm:inline">•</span><time className="w-[calc(100%-4rem)] sm:w-auto">{new Date(article.createdAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}</time><span className="hidden text-slate-300 sm:inline">•</span><span>{article.viewCount || 0} reads</span>
-        </div>
-      </header>
-      {cover && <div className="bg-slate-100 sm:px-8"><img src={cover} alt="" className="max-h-[560px] min-h-48 w-full object-cover sm:rounded-2xl" /></div>}
-      <div className="px-5 py-8 sm:px-12 sm:py-12"><div className="mx-auto max-w-[68ch] whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-slate-700 sm:text-[19px] sm:leading-[1.9]">{body}</div>
-        {article.tags?.length > 0 && <div className="mt-8 flex flex-wrap gap-2">{article.tags.map((tag) => <span key={tag} className="rounded-full bg-violet-50 px-3 py-1 text-sm font-medium text-violet-700">#{tag}</span>)}</div>}
-        <div className="mx-auto mt-9 hidden max-w-[68ch] flex-wrap gap-3 border-y border-slate-100 py-5 sm:flex"><button onClick={toggleLike} className={`rounded-full px-5 py-2.5 text-sm font-bold transition ${liked ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-700 hover:bg-rose-50 hover:text-rose-700'}`}>{liked ? '♥ Liked' : '♡ Like'} · {article.likes?.length || 0}</button><button onClick={toggleSave} className="rounded-full bg-slate-100 px-5 py-2.5 text-sm font-bold text-slate-700 transition hover:bg-violet-50 hover:text-violet-700">{saved ? '✓ Saved' : '＋ Save'}</button><button onClick={share} className="rounded-full bg-slate-100 px-5 py-2.5 text-sm font-bold text-slate-700 transition hover:bg-violet-50 hover:text-violet-700">↗ Share · {article.shareCount || 0}</button></div>
-        {notice && <p role="status" className="mt-4 text-sm text-violet-700">{notice}</p>}
-        <section className="mx-auto mt-12 max-w-[68ch] border-t border-slate-100 pt-8"><div className="flex items-end justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-violet-600">Community</p><h2 className="mt-1 text-2xl font-black text-slate-900">Join the discussion</h2></div><span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-bold text-slate-600">{comments.length}</span></div><form onSubmit={submitComment} className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end"><textarea value={commentText} onChange={(event) => setCommentText(event.target.value)} maxLength={1000} rows={3} placeholder="Share a thoughtful comment…" className="min-h-24 min-w-0 flex-1 resize-y rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-4 focus:ring-violet-100" /><button disabled={busy} className="rounded-xl bg-slate-900 px-5 py-3 font-bold text-white transition hover:bg-violet-700 disabled:opacity-50">{busy ? 'Posting…' : 'Post comment'}</button></form><div className="mt-6 space-y-3">{comments.map((comment) => <div key={comment._id} className="rounded-2xl border border-slate-100 bg-slate-50/80 p-4 sm:p-5"><p className="text-sm font-bold text-slate-800">@{comment.author?.username || 'Reader'} <span className="ml-2 font-normal text-slate-400">{new Date(comment.createdAt).toLocaleDateString()}</span></p><p className="mt-2 whitespace-pre-wrap break-words leading-7 text-slate-700">{comment.text}</p></div>)}</div></section>
+  const authorAvatar = article.author?.avatar 
+    || `https://ui-avatars.com/api/?name=${encodeURIComponent(article.author?.username || 'Creator')}&background=7c3aed&color=fff`;
+
+  return (
+    <article className="max-w-4xl mx-auto space-y-8 animate-fadeIn pb-16">
+      {/* Back button */}
+      <div>
+        <button
+          onClick={() => navigate(-1)}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-full font-bold text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+        >
+          <FiArrowLeft className="w-4 h-4" />
+          <span>Back</span>
+        </button>
       </div>
-      </article>
-    </div>
-    <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/80 bg-white/95 px-3 pb-[max(.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-8px_30px_rgba(15,23,42,.08)] backdrop-blur sm:hidden"><div className="mx-auto flex max-w-lg gap-2"><button onClick={toggleLike} className={`min-h-11 flex-1 rounded-xl px-2 text-sm font-bold ${liked ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-700'}`}>{liked ? '♥' : '♡'} {article.likes?.length || 0}</button><button onClick={toggleSave} className="min-h-11 flex-1 rounded-xl bg-violet-50 px-2 text-sm font-bold text-violet-800">{saved ? '✓ Saved' : '＋ Save'}</button><button onClick={share} className="min-h-11 flex-1 rounded-xl bg-slate-900 px-2 text-sm font-bold text-white">↗ Share</button></div></div>
-  </main>;
+
+      {/* Main Article Container */}
+      <div className="overflow-hidden rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm transition-colors">
+        {/* Header Section */}
+        <header className="p-6 sm:p-10 space-y-5">
+          <span className="px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-violet-100 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300">
+            {article.chooseCategory || article.stories?.[0]?.chooseCategory || 'Article'}
+          </span>
+
+          <h1 className="text-2xl sm:text-4xl font-black text-slate-900 dark:text-white tracking-tight leading-tight">
+            {title}
+          </h1>
+
+          {/* Author attribution row */}
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+            <Link
+              to={article.author?._id ? `/creator/${article.author._id}` : '#'}
+              className="flex items-center gap-3 group"
+            >
+              <img
+                src={authorAvatar}
+                alt=""
+                className="w-10 h-10 rounded-full object-cover ring-2 ring-violet-500/30 group-hover:ring-violet-500 transition-all"
+              />
+              <div>
+                <p className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-violet-600 dark:group-hover:text-violet-400">
+                  @{article.author?.username || 'Creator'}
+                </p>
+                <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                  <FiCalendar className="w-3.5 h-3.5" />
+                  <span>
+                    {new Date(article.createdAt).toLocaleDateString(undefined, {
+                      month: 'long',
+                      day: 'numeric',
+                      year: 'numeric'
+                    })}
+                  </span>
+                </div>
+              </div>
+            </Link>
+
+            <div className="flex items-center gap-1 text-xs text-slate-400">
+              <FiEye className="w-4 h-4" />
+              <span>{article.viewCount || 0} views</span>
+            </div>
+          </div>
+        </header>
+
+        {/* Cover Image */}
+        {cover && (
+          <div className="w-full max-h-[500px] overflow-hidden bg-slate-100 dark:bg-slate-800">
+            <img src={cover} alt="" className="w-full h-full object-cover" />
+          </div>
+        )}
+
+        {/* Article Body */}
+        <div className="p-6 sm:p-10">
+          <div className="prose dark:prose-invert max-w-none text-slate-700 dark:text-slate-300 text-base sm:text-lg leading-relaxed whitespace-pre-wrap break-words">
+            {body}
+          </div>
+
+          {/* Tags */}
+          {article.tags?.length > 0 && (
+            <div className="flex flex-wrap gap-2 mt-8 pt-6 border-t border-slate-100 dark:border-slate-800">
+              {article.tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                >
+                  #{tag}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Action Bar */}
+          <div className="flex items-center justify-between gap-3 mt-8 pt-6 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              <button
+                onClick={toggleLike}
+                className={`flex items-center gap-2 px-4 py-2 rounded-full font-bold text-xs transition-transform active:scale-95 ${
+                  liked
+                    ? 'bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/20'
+                }`}
+              >
+                {liked ? <FaHeart className="w-4 h-4 text-rose-500" /> : <FiHeart className="w-4 h-4" />}
+                <span>{article.likes?.length || 0}</span>
+              </button>
+
+              <button
+                onClick={toggleSave}
+                className={`flex items-center gap-2 px-4 py-2 rounded-full font-bold text-xs transition-transform active:scale-95 ${
+                  saved
+                    ? 'bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-violet-50 dark:hover:bg-violet-950/20'
+                }`}
+              >
+                <FiBookmark className={`w-4 h-4 ${saved ? 'fill-current' : ''}`} />
+                <span>{saved ? 'Saved' : 'Save'}</span>
+              </button>
+            </div>
+
+            <button
+              onClick={share}
+              className="flex items-center gap-2 px-4 py-2 rounded-full font-bold text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+            >
+              <FiShare2 className="w-4 h-4" />
+              <span>Share</span>
+            </button>
+          </div>
+
+          {/* Comments Section */}
+          <section className="mt-12 pt-8 border-t border-slate-100 dark:border-slate-800 space-y-6">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FiMessageSquare className="w-5 h-5 text-violet-600 dark:text-violet-400" />
+                <h3 className="text-xl font-black text-slate-900 dark:text-white">
+                  Discussion
+                </h3>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                {comments.length} comments
+              </span>
+            </div>
+
+            {/* Comment Form */}
+            <form onSubmit={submitComment} className="space-y-3">
+              <textarea
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                maxLength={1000}
+                rows={3}
+                placeholder="Share your perspective on this story..."
+                className="w-full p-4 rounded-2xl text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500 resize-none transition-all"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={busy || !commentText.trim()}
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-full font-bold text-xs text-white bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:opacity-95 shadow-md shadow-violet-500/20 disabled:opacity-50 transition-all active:scale-95"
+                >
+                  <FiSend className="w-3.5 h-3.5" />
+                  <span>{busy ? 'Posting...' : 'Post Comment'}</span>
+                </button>
+              </div>
+            </form>
+
+            {/* Comments List */}
+            <div className="space-y-3 pt-4">
+              {comments.length === 0 ? (
+                <p className="text-center py-6 text-xs text-slate-400 dark:text-slate-500 italic">
+                  No comments yet. Start the conversation!
+                </p>
+              ) : (
+                comments.map((comment) => (
+                  <div
+                    key={comment._id}
+                    className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-850/60 border border-slate-100 dark:border-slate-800 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-900 dark:text-white">
+                        @{comment.author?.username || 'Reader'}
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        {new Date(comment.createdAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                      {comment.text}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    </article>
+  );
 }

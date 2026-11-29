@@ -2,7 +2,9 @@ import axios from 'axios'
 import { showToast } from '../utils/showToast';
 
 
-const backendUrl = 'https://swiptory-2.onrender.com/api/v1/post';
+import { POST_API_URL } from './config';
+
+const backendUrl = POST_API_URL;
 
 export const getAllPost = async (filter) => {
     

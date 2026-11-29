@@ -1,113 +1,565 @@
-import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import React, { useEffect, useState, useContext } from 'react';
+import { useParams, Link } from 'react-router-dom';
 import { jwtDecode } from 'jwt-decode';
 import axios from 'axios';
-
-const usersApi = 'https://swiptory-2.onrender.com/api/v1/user';
-const postsApi = 'https://swiptory-2.onrender.com/api/v1/post';
-
-function StoryCards({ stories }) {
-  if (!stories.length) return <p className="rounded-2xl bg-white p-8 text-center text-gray-500 shadow-sm">Nothing to show here yet.</p>;
-  return <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{stories.map((story) => <Link key={story._id} to={`/share/${story._id}`} className="group overflow-hidden rounded-2xl bg-white shadow-md transition hover:-translate-y-1 hover:shadow-xl"><div className="h-52 bg-cover bg-center" style={{ backgroundImage: `linear-gradient(0deg,#1119,transparent 75%),url(${story.stories?.[0]?.image})` }} /><div className="p-5"><span className="rounded-full bg-violet-50 px-3 py-1 text-xs font-bold text-violet-700">{story.chooseCategory || story.stories?.[0]?.chooseCategory}</span><h3 className="mt-3 text-lg font-bold text-gray-900 group-hover:text-violet-700">{story.stories?.[0]?.heading || 'Untitled story'}</h3><p className="mt-2 line-clamp-2 text-sm text-gray-500">{story.stories?.[0]?.description}</p><div className="mt-4 flex gap-4 text-xs text-gray-400"><span>♥ {story.likes?.length || 0}</span><span>◉ {story.viewCount || 0} views</span></div></div></Link>)}</div>;
-}
+import { 
+  FiCalendar, 
+  FiEdit3, 
+  FiUserPlus, 
+  FiUserCheck, 
+  FiShare2, 
+  FiLayers, 
+  FiHeart, 
+  FiBookmark, 
+  FiX 
+} from 'react-icons/fi';
+import { USER_API_URL, POST_API_URL, getAuthHeader } from '../../api/config';
+import { AuthContext } from '../../context/authContext';
+import { ProfileSkeleton } from '../../components/common/Skeletons';
+import ModernFeedCard from '../../components/feed/ModernFeedCard';
+import EmptyState from '../../components/common/EmptyState';
+import ErrorState from '../../components/common/ErrorState';
+import StoryStatus from '../../components/status/StoryStatus';
+import { showToast } from '../../utils/showToast';
 
 export default function ProfilePage() {
   const { userId: viewedId } = useParams();
+  const { openLoginModal } = useContext(AuthContext);
+
   const token = localStorage.getItem('token');
-  const ownId = token ? jwtDecode(token).userId : null;
-  const userId = viewedId || ownId;
-  const isOwn = !viewedId || viewedId === ownId;
+  const ownId = token ? (() => {
+    try { return jwtDecode(token).userId; } catch { return null; }
+  })() : null;
+
+  const targetUserId = viewedId || ownId;
+  const isOwnProfile = !viewedId || (ownId && String(viewedId) === String(ownId));
+
   const [profile, setProfile] = useState(null);
   const [stories, setStories] = useState([]);
   const [likedStories, setLikedStories] = useState([]);
   const [savedStories, setSavedStories] = useState([]);
-  const [activeTab, setActiveTab] = useState('stories');
-  const [network, setNetwork] = useState(null);
-  const [networkKind, setNetworkKind] = useState('followers');
-  const [bio, setBio] = useState('');
-  const [avatar, setAvatar] = useState('');
-  const [following, setFollowing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [activeTab, setActiveTab] = useState('stories'); // 'stories' | 'liked' | 'saved'
+  const [isFollowing, setIsFollowing] = useState(false);
+  const [followersCount, setFollowersCount] = useState(0);
 
-  const load = async () => {
+  // Network modal
+  const [networkModalKind, setNetworkModalKind] = useState(null); // 'followers' | 'following' | null
+  const [networkList, setNetworkList] = useState([]);
+  const [networkLoading, setNetworkLoading] = useState(false);
+
+  // Edit profile modal
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [editBio, setEditBio] = useState('');
+  const [editAvatar, setEditAvatar] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // Status viewer
+  const [activeStoryId, setActiveStoryId] = useState(null);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [followBusy, setFollowBusy] = useState(false);
+
+  const loadProfile = async () => {
+    if (!targetUserId) {
+      setError('Please sign in to view your profile.');
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
     try {
-      if (isOwn) {
-        const response = await axios.get(`${usersApi}/profile/${userId}`, { headers: { Authorization: token } });
-        setProfile(response.data.user); setStories(response.data.stories); setBio(response.data.user.bio || ''); setAvatar(response.data.user.avatar || '');
-        const [liked, saved] = await Promise.allSettled([
-          axios.get(`${usersApi}/liked-stories`, { headers: { Authorization: token } }),
-          axios.get(`${postsApi}/bookmarkspost`, { headers: { Authorization: token } }),
-        ]);
-        if (liked.status === 'fulfilled') setLikedStories(liked.value.data.data || []);
-        if (saved.status === 'fulfilled') setSavedStories(saved.value.data.data || []);
-      } else {
-        const response = await axios.get(`${usersApi}/profile/${userId}`, { headers: token ? { Authorization: token } : {} });
-        setProfile(response.data.user); setStories(response.data.stories); setFollowing(response.data.isFollowing);
+      const headers = getAuthHeader();
+      const res = await axios.get(`${USER_API_URL}/profile/${targetUserId}`, { headers });
+      const user = res.data.user;
+      setProfile(user);
+      setStories(res.data.stories || []);
+      setIsFollowing(Boolean(res.data.isFollowing));
+      setFollowersCount(user?.followers || 0);
+      setEditBio(user?.bio || '');
+      setEditAvatar(user?.avatar || '');
+
+      // Load liked & saved if own profile
+      if (isOwnProfile && token) {
+        Promise.allSettled([
+          axios.get(`${USER_API_URL}/liked-stories`, { headers }),
+          axios.get(`${POST_API_URL}/bookmarkspost`, { headers }),
+        ]).then(([likedRes, savedRes]) => {
+          if (likedRes.status === 'fulfilled') setLikedStories(likedRes.value.data.data || []);
+          if (savedRes.status === 'fulfilled') setSavedStories(savedRes.value.data.data || []);
+        });
       }
-    } catch (error) { setNotice(error.response?.data?.message || 'Could not load this profile.'); }
+    } catch (err) {
+      console.error(err);
+      setError(err?.response?.data?.message || 'Failed to load profile.');
+    } finally {
+      setLoading(false);
+    }
   };
-  useEffect(() => { if (userId) load(); else setNotice('Sign in to view your profile.'); }, [userId]);
 
-  const save = async (event) => {
-    event.preventDefault(); setBusy(true); setNotice('');
-    try { const response = await axios.patch(`${usersApi}/profile`, { bio, avatar }, { headers: { Authorization: token } }); setProfile((current) => ({ ...current, ...response.data.user })); setNotice('Profile saved.'); }
-    catch (error) { setNotice(error.response?.data?.message || 'Could not save your profile.'); }
-    finally { setBusy(false); }
-  };
-  const toggleFollow = async () => {
-    if (!token) return setNotice('Sign in to follow creators.');
+  useEffect(() => {
+    loadProfile();
+  }, [targetUserId]);
+
+  const handleToggleFollow = async () => {
+    if (!token) {
+      openLoginModal();
+      return;
+    }
+    if (followBusy) return;
+    setFollowBusy(true);
+
+    const prevFollowing = isFollowing;
+    const prevCount = followersCount;
+
+    // Optimistic
+    setIsFollowing(!prevFollowing);
+    setFollowersCount(prevFollowing ? Math.max(0, prevCount - 1) : prevCount + 1);
+
     try {
-      if (following) await axios.delete(`${usersApi}/${userId}/follow`, { headers: { Authorization: token } });
-      else await axios.post(`${usersApi}/${userId}/follow`, {}, { headers: { Authorization: token } });
-      setFollowing(!following); load();
-    } catch (error) { setNotice(error.response?.data?.message || 'Could not update follow status.'); }
-  };
-  const block = async () => {
-    if (!token || !window.confirm('Block this creator? Their profile will no longer appear to you.')) return;
-    try { await axios.post(`${usersApi}/${userId}/block`, {}, { headers: { Authorization: token } }); setNotice('Creator blocked.'); }
-    catch (error) { setNotice(error.response?.data?.message || 'Could not block this creator.'); }
-  };
-  const pickAvatar = (file) => {
-    if (!file) return;
-    if (file.size > 1_000_000) return setNotice('Choose a profile image under 1 MB.');
-    const reader = new FileReader(); reader.onload = () => setAvatar(String(reader.result)); reader.readAsDataURL(file);
-  };
-  const openNetwork = async (kind) => {
-    setNetworkKind(kind);
-    try { const response = await axios.get(`${usersApi}/profile/${userId}/network?kind=${kind}`, { headers: token ? { Authorization: token } : {} }); setNetwork(response.data.data); }
-    catch (error) { setNotice(error.response?.data?.message || 'Could not load creator list.'); }
+      const headers = getAuthHeader();
+      if (prevFollowing) {
+        await axios.delete(`${USER_API_URL}/${targetUserId}/follow`, { headers });
+        showToast(`Unfollowed @${profile.username}`, { type: 'info' });
+      } else {
+        await axios.post(`${USER_API_URL}/${targetUserId}/follow`, {}, { headers });
+        showToast(`Following @${profile.username}`, { type: 'success' });
+      }
+    } catch (err) {
+      setIsFollowing(prevFollowing);
+      setFollowersCount(prevCount);
+      showToast(err?.response?.data?.message || 'Could not update follow status', { type: 'error' });
+    } finally {
+      setFollowBusy(false);
+    }
   };
 
-  if (!profile) return <main className="mx-auto max-w-4xl p-8 text-center text-gray-600">{notice || 'Loading profile…'}</main>;
-  return <main className="min-h-screen bg-gradient-to-br from-violet-50 via-white to-rose-50 px-4 py-10">
-    <div className="mx-auto max-w-5xl">
-      <section className="overflow-hidden rounded-3xl bg-white shadow-xl ring-1 ring-black/5">
-        <div className="h-36 bg-gradient-to-r from-violet-700 via-fuchsia-600 to-rose-500" />
-        <div className="px-6 pb-7 md:px-10">
-          <div className="-mt-14 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-            <div className="flex items-end gap-4">
-              <img src={avatar || profile.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(profile.username)}&background=6d28d9&color=fff`} alt="" className="h-28 w-28 rounded-3xl border-4 border-white bg-white object-cover shadow-lg" />
-              <div className="pb-1"><h1 className="text-3xl font-black text-gray-900">@{profile.username}</h1><p className="mt-1 text-sm text-gray-500">Creator on SwipTory</p></div>
-            </div>
-            {!isOwn && <div className="flex gap-2"><button onClick={toggleFollow} className="rounded-xl bg-violet-700 px-5 py-3 font-bold text-white shadow hover:bg-violet-800">{following ? 'Following' : 'Follow creator'}</button><button onClick={block} className="rounded-xl border px-4 py-3 text-sm font-semibold text-gray-600 hover:bg-gray-50">Block</button></div>}
-            {isOwn && <div className="flex gap-2"><Link to="/drafts" className="rounded-xl border border-violet-200 px-4 py-3 text-center font-bold text-violet-700 hover:bg-violet-50">Drafts</Link><Link to="/addstory" className="rounded-xl bg-violet-700 px-5 py-3 text-center font-bold text-white shadow hover:bg-violet-800">Create a story</Link></div>}
-          </div>
-          <div className="mt-6 flex flex-wrap gap-6 text-sm"><span><b className="text-gray-900">{stories.length}</b> stories</span><button onClick={() => openNetwork('followers')} className="hover:text-violet-700"><b className="text-gray-900">{profile.followers}</b> followers</button><button onClick={() => openNetwork('following')} className="hover:text-violet-700"><b className="text-gray-900">{profile.following}</b> following</button></div>
-          {isOwn ? <form onSubmit={save} className="mt-7 grid gap-4 rounded-2xl bg-gray-50 p-5 md:grid-cols-[1fr_2fr_auto] md:items-end">
-            <label className="text-sm font-semibold text-gray-700">Profile image<input type="file" accept="image/*" onChange={(e) => pickAvatar(e.target.files?.[0])} className="mt-2 block w-full text-xs" /></label>
-            <label className="text-sm font-semibold text-gray-700">About you<textarea maxLength={300} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Tell readers what you love to write about…" className="mt-2 min-h-20 w-full rounded-xl border border-gray-200 bg-white p-3 font-normal outline-none focus:ring-2 focus:ring-violet-300"/><span className="text-xs font-normal text-gray-400">{bio.length}/300</span></label>
-            <button disabled={busy} className="rounded-xl bg-gray-900 px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Save profile'}</button>
-          </form> : <p className="mt-6 max-w-2xl text-gray-600">{profile.bio || 'This creator has not added a bio yet.'}</p>}
-          {notice && <p role="status" className="mt-3 text-sm text-violet-700">{notice}</p>}
+  const handleOpenNetwork = async (kind) => {
+    setNetworkModalKind(kind);
+    setNetworkLoading(true);
+    try {
+      const headers = getAuthHeader();
+      const res = await axios.get(`${USER_API_URL}/profile/${targetUserId}/network?kind=${kind}`, { headers });
+      setNetworkList(res.data.data || []);
+    } catch {
+      showToast('Could not load user list', { type: 'error' });
+    } finally {
+      setNetworkLoading(false);
+    }
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    try {
+      const headers = getAuthHeader();
+      const res = await axios.patch(
+        `${USER_API_URL}/profile`,
+        { bio: editBio, avatar: editAvatar },
+        { headers }
+      );
+      setProfile((prev) => ({ ...prev, ...res.data.user }));
+      setIsEditingProfile(false);
+      showToast('Profile updated successfully!', { type: 'success' });
+    } catch (err) {
+      showToast(err?.response?.data?.message || 'Failed to update profile', { type: 'error' });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleShareProfile = async () => {
+    const url = window.location.href;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `${profile?.username} on SwipTory`,
+          url,
+        });
+      } catch (_) {}
+    } else {
+      await navigator.clipboard.writeText(url);
+      showToast('Profile link copied to clipboard!', { type: 'success' });
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="py-4">
+        <ProfileSkeleton />
+      </div>
+    );
+  }
+
+  if (error || !profile) {
+    return (
+      <ErrorState
+        title="Creator Profile Unavailable"
+        message={error || 'This creator could not be found or may have deactivated.'}
+        onRetry={loadProfile}
+      />
+    );
+  }
+
+  const avatarUrl = profile.avatar 
+    || `https://ui-avatars.com/api/?name=${encodeURIComponent(profile.username)}&background=7c3aed&color=fff&size=256`;
+
+  const totalReads = stories.reduce((acc, curr) => acc + (curr.viewCount || 0), 0);
+
+  const displayedStories = activeTab === 'stories' 
+    ? stories 
+    : activeTab === 'liked' 
+    ? likedStories 
+    : savedStories;
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-8 animate-fadeIn pb-12">
+      {/* Profile Card Header */}
+      <div className="overflow-hidden rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm transition-colors">
+        {/* Banner with Vibrant Mesh Gradient */}
+        <div className="h-40 sm:h-52 w-full bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-500 relative">
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_var(--tw-gradient-stops))] from-white/20 via-transparent to-black/30" />
         </div>
-      </section>
-      <section className="mt-10">
-        <div className="mb-5"><p className="text-sm font-bold uppercase tracking-widest text-violet-600">Creator library</p><h2 className="mt-1 text-2xl font-black text-gray-900">{isOwn ? 'Your activity' : 'Published stories'}</h2></div>
-        <div className="mb-6 flex gap-2 overflow-x-auto rounded-2xl bg-white p-2 shadow-sm">{[['stories','Stories'], ...(isOwn ? [['liked','Liked'],['saved','Saved'],['about','About']] : [])].map(([key,label]) => <button key={key} onClick={() => setActiveTab(key)} className={`shrink-0 rounded-xl px-5 py-3 text-sm font-bold transition ${activeTab === key ? 'bg-violet-700 text-white shadow' : 'text-gray-500 hover:bg-violet-50 hover:text-violet-700'}`}>{label}{key === 'liked' ? ` · ${likedStories.length}` : key === 'saved' ? ` · ${savedStories.length}` : ''}</button>)}</div>
-        {activeTab === 'about' ? <div className="rounded-2xl bg-white p-7 shadow-sm"><h3 className="text-lg font-bold text-gray-900">About @{profile.username}</h3><p className="mt-3 leading-relaxed text-gray-600">{profile.bio || 'Add a short bio to help readers get to know you.'}</p><p className="mt-5 text-sm text-gray-400">On SwipTory since {new Date(profile.createdAt).toLocaleDateString(undefined,{month:'long',year:'numeric'})}</p></div> : <StoryCards stories={activeTab === 'liked' ? likedStories : activeTab === 'saved' ? savedStories : stories} />}
-      </section>
-      {network && <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/60 p-4" onClick={() => setNetwork(null)}><section className="max-h-[80vh] w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}><header className="flex items-center justify-between border-b p-5"><div><p className="text-xs font-bold uppercase tracking-widest text-violet-600">Creator network</p><h2 className="text-xl font-black">{networkKind === 'followers' ? 'Followers' : 'Following'}</h2></div><button onClick={() => setNetwork(null)} className="rounded-full bg-gray-100 px-3 py-2 text-gray-600">Close</button></header><div className="max-h-[60vh] overflow-y-auto p-3">{network.length ? network.map((person) => <Link key={person._id} to={`/creator/${person._id}`} onClick={() => setNetwork(null)} className="flex items-center gap-3 rounded-2xl p-3 hover:bg-violet-50"><img src={person.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(person.username)}&background=6d28d9&color=fff`} alt="" className="h-11 w-11 rounded-full object-cover"/><div><p className="font-bold text-gray-900">@{person.username}</p><p className="text-xs text-gray-500">{person.bio || 'SwipTory creator'}</p></div></Link>) : <p className="p-8 text-center text-gray-500">No {networkKind} yet.</p>}</div></section></div>}
+
+        {/* Profile Info Container */}
+        <div className="px-6 pb-6 pt-0 relative">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-16 sm:-mt-20 mb-5">
+            {/* Avatar */}
+            <div className="flex items-end gap-4">
+              <div className="relative group">
+                <img
+                  src={avatarUrl}
+                  alt={profile.username}
+                  className="w-28 h-28 sm:w-36 sm:h-36 rounded-full object-cover ring-4 ring-white dark:ring-slate-900 shadow-xl bg-slate-100 dark:bg-slate-800"
+                />
+                {isOwnProfile && (
+                  <button
+                    onClick={() => setIsEditingProfile(true)}
+                    className="absolute bottom-1 right-1 p-2 rounded-full bg-violet-600 text-white shadow-md hover:bg-violet-700 transition-transform active:scale-90"
+                    title="Edit Avatar"
+                  >
+                    <FiEdit3 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Names and joined */}
+              <div className="space-y-1 pb-1">
+                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+                  {profile.username}
+                </h1>
+                <p className="text-xs font-semibold text-slate-400 dark:text-slate-500">
+                  @{profile.username.toLowerCase()}
+                </p>
+                <div className="flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
+                  <FiCalendar className="w-3.5 h-3.5" />
+                  <span>
+                    Joined {new Date(profile.createdAt || Date.now()).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex items-center gap-2 self-start sm:self-end">
+              {isOwnProfile ? (
+                <button
+                  onClick={() => setIsEditingProfile(true)}
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-2xl font-bold text-xs text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors shadow-sm"
+                >
+                  <FiEdit3 className="w-4 h-4" />
+                  Edit Profile
+                </button>
+              ) : (
+                <button
+                  onClick={handleToggleFollow}
+                  disabled={followBusy}
+                  className={`flex items-center gap-2 px-6 py-2.5 rounded-2xl font-bold text-xs transition-transform active:scale-95 shadow-md ${
+                    isFollowing
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
+                      : 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-violet-500/20'
+                  }`}
+                >
+                  {isFollowing ? (
+                    <>
+                      <FiUserCheck className="w-4 h-4 text-emerald-500" />
+                      Following
+                    </>
+                  ) : (
+                    <>
+                      <FiUserPlus className="w-4 h-4" />
+                      Follow
+                    </>
+                  )}
+                </button>
+              )}
+
+              <button
+                onClick={handleShareProfile}
+                aria-label="Share Profile"
+                className="p-2.5 rounded-2xl text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+              >
+                <FiShare2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Bio snippet */}
+          <div className="max-w-2xl mt-4">
+            <p className="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed">
+              {profile.bio || 'Storyteller on SwipTory. Sharing viewpoints, ideas, and visual stories.'}
+            </p>
+          </div>
+
+          {/* Stats Bar */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6 mt-6 border-t border-slate-100 dark:border-slate-800/80">
+            <div className="flex flex-col items-center sm:items-start p-3 rounded-2xl bg-slate-50 dark:bg-slate-850/50">
+              <span className="text-xl font-black text-slate-900 dark:text-white">
+                {stories.length}
+              </span>
+              <span className="text-xs font-semibold text-slate-400">Stories Published</span>
+            </div>
+
+            <div className="flex flex-col items-center sm:items-start p-3 rounded-2xl bg-slate-50 dark:bg-slate-850/50">
+              <span className="text-xl font-black text-slate-900 dark:text-white">
+                {totalReads}
+              </span>
+              <span className="text-xs font-semibold text-slate-400">Total Reads</span>
+            </div>
+
+            <button
+              onClick={() => handleOpenNetwork('followers')}
+              className="flex flex-col items-center sm:items-start p-3 rounded-2xl bg-slate-50 dark:bg-slate-850/50 hover:bg-violet-50 dark:hover:bg-violet-950/20 transition-colors text-left"
+            >
+              <span className="text-xl font-black text-slate-900 dark:text-white">
+                {followersCount}
+              </span>
+              <span className="text-xs font-semibold text-slate-400">Followers</span>
+            </button>
+
+            <button
+              onClick={() => handleOpenNetwork('following')}
+              className="flex flex-col items-center sm:items-start p-3 rounded-2xl bg-slate-50 dark:bg-slate-850/50 hover:bg-violet-50 dark:hover:bg-violet-950/20 transition-colors text-left"
+            >
+              <span className="text-xl font-black text-slate-900 dark:text-white">
+                {profile.following || 0}
+              </span>
+              <span className="text-xs font-semibold text-slate-400">Following</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Tabs navigation */}
+      <div className="flex items-center gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+        <button
+          onClick={() => setActiveTab('stories')}
+          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-bold text-xs transition-all ${
+            activeTab === 'stories'
+              ? 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-md shadow-violet-500/20'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          <FiLayers className="w-4 h-4" />
+          <span>Stories ({stories.length})</span>
+        </button>
+
+        {isOwnProfile && (
+          <>
+            <button
+              onClick={() => setActiveTab('liked')}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-bold text-xs transition-all ${
+                activeTab === 'liked'
+                  ? 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-md shadow-violet-500/20'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FiHeart className="w-4 h-4" />
+              <span>Liked ({likedStories.length})</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('saved')}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl font-bold text-xs transition-all ${
+                activeTab === 'saved'
+                  ? 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-md shadow-violet-500/20'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FiBookmark className="w-4 h-4" />
+              <span>Bookmarks ({savedStories.length})</span>
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Stories Grid */}
+      {displayedStories.length === 0 ? (
+        <EmptyState
+          title={
+            activeTab === 'stories' 
+              ? `${profile.username} hasn't published any stories yet.`
+              : activeTab === 'liked'
+              ? 'You haven’t liked any stories yet.'
+              : 'No saved bookmarks.'
+          }
+          description="Explore the community feed and discover inspiring content."
+          actionLabel={isOwnProfile && activeTab === 'stories' ? 'Create a Story' : 'Explore Stories'}
+          actionLink={isOwnProfile && activeTab === 'stories' ? '/addstory' : '/'}
+        />
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          {displayedStories.map((story) => (
+            <ModernFeedCard
+              key={story._id}
+              story={story}
+              currentUserId={ownId}
+              onOpenStory={(id) => setActiveStoryId(id)}
+              onRequireAuth={openLoginModal}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Network Modal (Followers / Following) */}
+      {networkModalKind && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md">
+          <div className="relative w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="text-lg font-black capitalize text-slate-900 dark:text-white">
+                {networkModalKind}
+              </h3>
+              <button
+                onClick={() => setNetworkModalKind(null)}
+                className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <FiX className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="py-4 max-h-80 overflow-y-auto space-y-3">
+              {networkLoading ? (
+                <div className="space-y-3">
+                  {[...Array(4)].map((_, i) => (
+                    <div key={i} className="flex items-center gap-3 animate-pulse">
+                      <div className="w-10 h-10 rounded-full bg-slate-200 dark:bg-slate-800" />
+                      <div className="space-y-1 flex-1">
+                        <div className="w-24 h-3 rounded bg-slate-200 dark:bg-slate-800" />
+                        <div className="w-16 h-2 rounded bg-slate-200 dark:bg-slate-800" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : networkList.length === 0 ? (
+                <p className="text-center py-6 text-sm text-slate-400">
+                  No {networkModalKind} found.
+                </p>
+              ) : (
+                networkList.map((user) => (
+                  <Link
+                    key={user._id}
+                    to={`/creator/${user._id}`}
+                    onClick={() => setNetworkModalKind(null)}
+                    className="flex items-center gap-3 p-2 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
+                  >
+                    <img
+                      src={user.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.username)}&background=7c3aed&color=fff`}
+                      alt=""
+                      className="w-10 h-10 rounded-full object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-800 dark:text-slate-100 truncate">
+                        {user.username}
+                      </p>
+                      <p className="text-xs text-slate-400 truncate">
+                        {user.bio || 'Creator on SwipTory'}
+                      </p>
+                    </div>
+                  </Link>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Profile Modal */}
+      {isEditingProfile && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md">
+          <div className="relative w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 sm:p-7">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                Edit Your Profile
+              </h3>
+              <button
+                onClick={() => setIsEditingProfile(false)}
+                className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <FiX className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="space-y-4 pt-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Avatar Image URL
+                </label>
+                <input
+                  type="url"
+                  placeholder="https://example.com/your-photo.jpg"
+                  value={editAvatar}
+                  onChange={(e) => setEditAvatar(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-2xl text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Bio (Max 300 characters)
+                </label>
+                <textarea
+                  rows={4}
+                  maxLength={300}
+                  placeholder="Share a short bio with your community..."
+                  value={editBio}
+                  onChange={(e) => setEditBio(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-2xl text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
+                />
+                <span className="block text-right text-[11px] text-slate-400 mt-1">
+                  {editBio.length}/300
+                </span>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingProfile(false)}
+                  className="px-5 py-2.5 rounded-xl font-bold text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="px-6 py-2.5 rounded-xl font-bold text-xs text-white bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:opacity-95 shadow-md shadow-violet-500/20 disabled:opacity-50"
+                >
+                  {savingProfile ? 'Saving...' : 'Save Profile'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Story Status Modal */}
+      {activeStoryId && (
+        <StoryStatus
+          postId={activeStoryId}
+          closeStoryModal={() => setActiveStoryId(null)}
+        />
+      )}
     </div>
-  </main>;
+  );
 }

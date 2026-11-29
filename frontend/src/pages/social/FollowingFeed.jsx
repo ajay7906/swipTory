@@ -1,15 +1,108 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState, useContext } from 'react';
 import axios from 'axios';
-import MainCompo from '../../components/main/MainCompo';
+import { FiUsers, FiCompass } from 'react-icons/fi';
+import { USER_API_URL, getAuthHeader } from '../../api/config';
+import { AuthContext } from '../../context/authContext';
+import ModernFeedCard from '../../components/feed/ModernFeedCard';
+import { FeedCardSkeleton } from '../../components/common/Skeletons';
+import EmptyState from '../../components/common/EmptyState';
+import ErrorState from '../../components/common/ErrorState';
+import StoryStatus from '../../components/status/StoryStatus';
 
-const api = 'https://swiptory-2.onrender.com/api/v1/user';
 export default function FollowingFeed() {
-  const [stories, setStories] = useState([]); const [loading, setLoading] = useState(true); const [notice, setNotice] = useState('');
+  const { isLoggedIns, openLoginModal } = useContext(AuthContext);
+  const [stories, setStories] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [activeStoryId, setActiveStoryId] = useState(null);
+
+  const fetchFollowing = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const headers = getAuthHeader();
+      const res = await axios.get(`${USER_API_URL}/feed/following`, { headers });
+      setStories(res.data.data || []);
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Sign in and follow creators to build your personal circle.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    axios.get(`${api}/feed/following`, { headers: { Authorization: localStorage.getItem('token') } })
-      .then((response) => setStories(response.data.data || []))
-      .catch((error) => setNotice(error.response?.data?.message || 'Sign in and follow creators to build your feed.'))
-      .finally(() => setLoading(false));
-  }, []);
-  return <main className="min-h-screen bg-gradient-to-b from-violet-50 to-white px-4 py-10"><div className="mx-auto max-w-7xl"><p className="text-sm font-bold uppercase tracking-widest text-violet-600">Your circle</p><h1 className="mt-2 text-4xl font-black text-gray-900">Following</h1><p className="mt-2 text-gray-500">Fresh stories from the creators you follow.</p>{loading ? <div className="py-20 text-center text-gray-500">Loading your feed…</div> : stories.length ? <div className="mt-8"><MainCompo sendData={stories} allData="Following" /></div> : <div className="mt-8 rounded-3xl bg-white p-12 text-center shadow-sm"><p className="text-gray-600">{notice || 'Your feed is quiet for now.'}</p><p className="mt-2 text-sm text-gray-400">Explore a creator profile and tap Follow to see their stories here.</p></div>}</div></main>;
+    if (isLoggedIns) {
+      fetchFollowing();
+    } else {
+      setLoading(false);
+    }
+  }, [isLoggedIns]);
+
+  if (!isLoggedIns) {
+    return (
+      <EmptyState
+        icon={FiUsers}
+        title="Follow Creators to Personalize Your Feed"
+        description="Sign in to follow creators and see their newest visual stories and articles in one place."
+        actionLabel="Sign In"
+        onAction={openLoginModal}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-6 animate-fadeIn pb-12">
+      <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center gap-2">
+          <div className="p-2 rounded-2xl bg-gradient-to-tr from-violet-600 to-fuchsia-600 text-white shadow-md shadow-violet-500/20">
+            <FiUsers className="w-5 h-5" />
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+            Following Feed
+          </h1>
+        </div>
+        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+          Recent stories and articles published by creators in your circle.
+        </p>
+      </div>
+
+      {loading ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
+          {[...Array(6)].map((_, i) => (
+            <FeedCardSkeleton key={i} />
+          ))}
+        </div>
+      ) : error ? (
+        <ErrorState message={error} onRetry={fetchFollowing} />
+      ) : stories.length === 0 ? (
+        <EmptyState
+          icon={FiCompass}
+          title="Your feed is waiting for inspiration"
+          description="You aren't following anyone yet or the creators you follow haven't posted recently."
+          actionLabel="Discover Creators"
+          actionLink="/"
+        />
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
+          {stories.map((story) => (
+            <ModernFeedCard
+              key={story._id}
+              story={story}
+              currentUserId={localStorage.getItem('token')}
+              onOpenStory={(id) => setActiveStoryId(id)}
+              onRequireAuth={openLoginModal}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Story Status Modal */}
+      {activeStoryId && (
+        <StoryStatus
+          postId={activeStoryId}
+          closeStoryModal={() => setActiveStoryId(null)}
+        />
+      )}
+    </div>
+  );
 }
